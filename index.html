@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compteur de mots</title>
+<meta name="claude:search" content="Un éditeur de texte minimal qui compte les mots en direct pendant la frappe. Il affiche aussi les caractères, les paragraphes, le temps de lecture et une barre de progression vers un objectif de mots. Sobre et clair, pensé pour être intégré dans une page Notion comme un widget.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calme, discret, comme un bloc Notion de plus
+   IDEA: une feuille de brouillon avec un compteur en pied de page
+   PICTURE: la zone d'écriture elle-même, avec le chiffre bien lisible
+   COLOUR and TYPE: blanc, encre #37352f, un accent bleu Notion #2383e2 ; Inter
+   LAYOUT: une colonne, zone de texte puis barre de stats */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#191919);--ink:light-dark(#37352f,#e6e6e4);--mute:light-dark(#787774,#9b9a97);--line:light-dark(#e9e9e7,#2f2f2f);--soft:light-dark(#f7f7f5,#202020);--acc:#2383e2;--ok:#0f7b6c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:900px;margin:0 auto;padding:12px max(2vw,10px)}
+.box{border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+textarea{display:block;width:100%;min-height:260px;resize:vertical;border:0;background:transparent;padding:18px 20px;font-size:16px;line-height:1.65}
+textarea:focus{outline:none}
+.box:focus-within{border-color:color-mix(in srgb,var(--acc) 55%,var(--line))}
+textarea::placeholder{color:var(--mute)}
+</style>
+<div class="wrap">
+<div class="box">
+<textarea id="t" placeholder="Commence à écrire ici…" spellcheck="true" aria-label="Zone d'écriture"></textarea>
+<style>
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;padding:10px 20px;border-top:1px solid var(--line);background:var(--soft);font-size:14px;color:var(--mute)}
+.big{display:flex;align-items:baseline;gap:6px;color:var(--ink)}
+.big b{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+.st b{color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums}
+.st{white-space:nowrap}
+.sp{flex:1}
+.btn{min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer;font-size:14px}
+.btn:hover{background:var(--soft)}
+</style>
+<div class="bar" aria-live="polite">
+<span class="big"><b id="w">0</b> mots</span>
+<span class="st"><b id="c">0</b> caractères</span>
+<span class="st"><b id="cs">0</b> sans espaces</span>
+<span class="st"><b id="p">0</b> paragraphes</span>
+<span class="st">lecture <b id="r">0 min</b></span>
+<span class="sp"></span>
+<button class="btn" id="cp" type="button">Copier</button>
+<button class="btn" id="cl" type="button">Effacer</button>
+</div>
+<style>
+.goal{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 20px 14px;background:var(--soft);font-size:14px;color:var(--mute)}
+.goal label{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.goal input{width:96px;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:16px;text-align:right}
+.track{flex:1 1 180px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.fill{height:100%;width:0;background:var(--acc);transition:width .25s ease}
+.fill.done{background:var(--ok)}
+#gl{white-space:nowrap;font-variant-numeric:tabular-nums}
+</style>
+<div class="goal">
+<label for="g">Objectif <input id="g" type="number" min="0" step="50" placeholder="aucun" inputmode="numeric"></label>
+<div class="track" id="tr" hidden><div class="fill" id="f"></div></div>
+<span id="gl"></span>
+</div>
+</div>
+</div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const t=$('t'),g=$('g');
+const K='compteur-mots-v1';
+const load=()=>{try{return JSON.parse(localStorage.getItem(K)||'{}')}catch(e){return {}}};
+const save=()=>{try{localStorage.setItem(K,JSON.stringify({text:t.value,goal:g.value}))}catch(e){}};
+const fmt=n=>n.toLocaleString('fr-FR');
+const countWords=s=>{const m=s.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu);return m?m.length:0};
+const update=()=>{
+  const s=t.value;
+  const w=countWords(s);
+  $('w').textContent=fmt(w);
+  $('c').textContent=fmt([...s].length);
+  $('cs').textContent=fmt([...s.replace(/\s/g,'')].length);
+  $('p').textContent=fmt(s.split(/\n\s*\n|\n/).filter(x=>x.trim()).length);
+  const min=w/230;
+  $('r').textContent=w===0?'0 min':min<1?'< 1 min':Math.round(min)+' min';
+  const goal=parseInt(g.value,10);
+  if(goal>0){
+    $('tr').hidden=false;
+    const pct=Math.min(100,w/goal*100);
+    $('f').style.width=pct+'%';
+    $('f').classList.toggle('done',w>=goal);
+    $('gl').textContent=w>=goal?'Objectif atteint ('+fmt(w)+' / '+fmt(goal)+')':fmt(goal-w)+' mots restants';
+  }else{$('tr').hidden=true;$('gl').textContent=''}
+};
+const st=load();
+if(st.text)t.value=st.text;
+if(st.goal)g.value=st.goal;
+t.addEventListener('input',()=>{update();save()});
+g.addEventListener('input',()=>{update();save()});
+$('cp').addEventListener('click',async()=>{
+  const b=$('cp');
+  try{await navigator.clipboard.writeText(t.value);b.textContent='Copié'}
+  catch(e){t.select();b.textContent='Sélectionné'}
+  setTimeout(()=>b.textContent='Copier',1500);
+});
+let armed=false;
+$('cl').addEventListener('click',()=>{
+  const b=$('cl');
+  if(!armed){armed=true;b.textContent='Confirmer ?';setTimeout(()=>{armed=false;b.textContent='Effacer'},2500);return}
+  armed=false;b.textContent='Effacer';t.value='';update();save();t.focus();
+});
+update();
+}
+</script>
+</body>
+</html>
