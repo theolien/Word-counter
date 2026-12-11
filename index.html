@@ -43,6 +43,8 @@ textarea::placeholder{color:var(--mute)}
 .sp{flex:1}
 .btn{min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer;font-size:14px}
 .btn:hover{background:var(--soft)}
+.btn:disabled{opacity:.4;cursor:default}
+#un,#re{font-size:18px;padding:0 10px}
 </style>
 <div class="bar" aria-live="polite">
 <span class="big"><b id="w">0</b> mots</span>
@@ -51,6 +53,8 @@ textarea::placeholder{color:var(--mute)}
 <span class="st"><b id="p">0</b> paragraphes</span>
 <span class="st">lecture <b id="r">0 min</b></span>
 <span class="sp"></span>
+<button class="btn" id="un" type="button" title="Annuler (⌘Z)" aria-label="Annuler">↶</button>
+<button class="btn" id="re" type="button" title="Rétablir (⌘⇧Z)" aria-label="Rétablir">↷</button>
 <button class="btn" id="cp" type="button">Copier</button>
 <button class="btn" id="cl" type="button">Effacer</button>
 </div>
@@ -100,7 +104,35 @@ const update=()=>{
 const st=load();
 if(st.text)t.value=st.text;
 if(st.goal)g.value=st.goal;
-t.addEventListener('input',()=>{update();save()});
+/* Historique maison : Notion intercepte ⌘Z, on gère donc l'annulation nous-mêmes */
+const snap=()=>({v:t.value,s:t.selectionStart,e:t.selectionEnd});
+let hist=[snap()],idx=0,timer=null;
+const btns=()=>{$('un').disabled=idx===0&&hist[0].v===t.value;$('re').disabled=idx>=hist.length-1};
+const commit=()=>{
+  clearTimeout(timer);timer=null;
+  if(hist[idx].v===t.value)return;
+  hist=hist.slice(0,idx+1);hist.push(snap());
+  if(hist.length>300)hist.shift();
+  idx=hist.length-1;btns();
+};
+const apply=h=>{t.value=h.v;t.focus();try{t.setSelectionRange(h.s,h.e)}catch(e){}update();save();btns()};
+const undo=()=>{commit();if(idx>0){idx--;apply(hist[idx])}};
+const redo=()=>{clearTimeout(timer);timer=null;if(idx<hist.length-1){idx++;apply(hist[idx])}};
+t.addEventListener('input',e=>{
+  update();save();
+  const ch=e.data||'';
+  if(/[\s.,;:!?]/.test(ch)||e.inputType==='insertFromPaste')commit();
+  else{clearTimeout(timer);timer=setTimeout(commit,600)}
+  btns();
+});
+document.addEventListener('keydown',e=>{
+  if(!(e.metaKey||e.ctrlKey)||e.altKey)return;
+  const k=e.key.toLowerCase();
+  if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}
+  else if((k==='z'&&e.shiftKey)||k==='y'){e.preventDefault();redo()}
+},true);
+$('un').addEventListener('click',undo);
+$('re').addEventListener('click',redo);
 g.addEventListener('input',()=>{update();save()});
 $('cp').addEventListener('click',async()=>{
   const b=$('cp');
@@ -112,9 +144,9 @@ let armed=false;
 $('cl').addEventListener('click',()=>{
   const b=$('cl');
   if(!armed){armed=true;b.textContent='Confirmer ?';setTimeout(()=>{armed=false;b.textContent='Effacer'},2500);return}
-  armed=false;b.textContent='Effacer';t.value='';update();save();t.focus();
+  armed=false;b.textContent='Effacer';commit();t.value='';commit();update();save();t.focus();
 });
-update();
+update();btns();
 }
 </script>
 </body>
