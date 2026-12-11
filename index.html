@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compteur de mots</title>
-<meta name="claude:search" content="Un éditeur de texte minimal qui compte les mots en direct pendant la frappe. Il affiche aussi les caractères, les paragraphes, le temps de lecture et une barre de progression vers un objectif de mots. Sobre et clair, pensé pour être intégré dans une page Notion comme un widget.">
+<meta name="claude:search" content="Un éditeur de texte minimal qui compte les mots en direct pendant la frappe, avec caractères, paragraphes, temps de lecture et objectif de mots. Chaque bloc enregistre son brouillon en silence, et une liste permet de récupérer un texte récent après un rechargement. Sobre et clair, pensé pour être intégré dans une page Notion comme un widget.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -12,7 +12,7 @@
    IDEA: une feuille de brouillon avec un compteur en pied de page
    PICTURE: la zone d'écriture elle-même, avec le chiffre bien lisible
    COLOUR and TYPE: blanc, encre #37352f, un accent bleu Notion #2383e2 ; Inter
-   LAYOUT: une colonne, zone de texte puis barre de stats */
+   LAYOUT: une colonne, zone de texte, récupération, puis barre de stats */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#191919);--ink:light-dark(#37352f,#e6e6e4);--mute:light-dark(#787774,#9b9a97);--line:light-dark(#e9e9e7,#2f2f2f);--soft:light-dark(#f7f7f5,#202020);--acc:#2383e2;--ok:#0f7b6c}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -35,23 +35,43 @@ textarea::placeholder{color:var(--mute)}
 <div class="box">
 <textarea id="t" placeholder="Commence à écrire ici…" spellcheck="true" aria-label="Zone d'écriture"></textarea>
 <style>
+.rec{padding:0 20px 12px}
+.lnk{border:0;background:none;padding:6px 0;min-height:36px;color:var(--acc);cursor:pointer;font-size:14px}
+.lnk:hover{text-decoration:underline}
+.rl{list-style:none;margin:4px 0 0;padding:0;border:1px solid var(--line);border-radius:8px;max-height:260px;overflow-y:auto}
+.rl li{display:flex;align-items:stretch;border-top:1px solid var(--line)}
+.rl li:first-child{border-top:0}
+.pick{flex:1;text-align:left;border:0;background:none;padding:10px 12px;cursor:pointer;min-height:44px}
+.pick:hover,.del:hover{background:var(--soft)}
+.pick .ex{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+.pick .meta{display:block;font-size:13px;color:var(--mute)}
+.del{border:0;background:none;width:44px;color:var(--mute);cursor:pointer;font-size:18px}
+</style>
+<div class="rec" id="rec" hidden>
+<button class="lnk" id="rb" type="button" aria-expanded="false"></button>
+<ul class="rl" id="rl" hidden></ul>
+</div>
+<style>
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;padding:10px 20px;border-top:1px solid var(--line);background:var(--soft);font-size:14px;color:var(--mute)}
 .big{display:flex;align-items:baseline;gap:6px;color:var(--ink)}
 .big b{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
 .st b{color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums}
 .st{white-space:nowrap}
+.sv{white-space:nowrap;font-size:13px;color:var(--mute);opacity:0;transition:opacity .4s}
+.sv.on{opacity:1}
 .sp{flex:1}
 .btn{min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer;font-size:14px}
 .btn:hover{background:var(--soft)}
 .btn:disabled{opacity:.4;cursor:default}
 #un,#re{font-size:18px;padding:0 10px}
 </style>
-<div class="bar" aria-live="polite">
-<span class="big"><b id="w">0</b> mots</span>
+<div class="bar">
+<span class="big" aria-live="polite"><b id="w">0</b> mots</span>
 <span class="st"><b id="c">0</b> caractères</span>
 <span class="st"><b id="cs">0</b> sans espaces</span>
 <span class="st"><b id="p">0</b> paragraphes</span>
 <span class="st">lecture <b id="r">0 min</b></span>
+<span class="sv" id="sv">Enregistré</span>
 <span class="sp"></span>
 <button class="btn" id="un" type="button" title="Annuler (⌘Z)" aria-label="Annuler">↶</button>
 <button class="btn" id="re" type="button" title="Rétablir (⌘⇧Z)" aria-label="Rétablir">↷</button>
@@ -78,18 +98,89 @@ textarea::placeholder{color:var(--mute)}
 {
 const $=id=>document.getElementById(id);
 const t=$('t'),g=$('g');
-const K='compteur-mots-v1';
-const load=()=>{try{return JSON.parse(localStorage.getItem(K)||'{}')}catch(e){return {}}};
-const save=()=>{try{localStorage.setItem(K,JSON.stringify({text:t.value,goal:g.value}))}catch(e){}};
 const fmt=n=>n.toLocaleString('fr-FR');
 const countWords=s=>{const m=s.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu);return m?m.length:0};
+
+/* Brouillons : chaque bloc enregistre sous un identifiant aléatoire créé à son ouverture.
+   Les blocs ne se mélangent jamais ; après un rechargement on choisit quel brouillon récupérer. */
+const DK='compteur-brouillons-v1',MAX=30,AGE=7*864e5;
+const newId=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
+let iid=newId();
+const readD=()=>{try{const a=JSON.parse(localStorage.getItem(DK)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}};
+const writeD=a=>{
+  const now=Date.now();
+  a=a.filter(d=>d&&typeof d.text==='string'&&d.text.trim()&&now-d.t<AGE).sort((x,y)=>y.t-x.t).slice(0,MAX);
+  try{localStorage.setItem(DK,JSON.stringify(a));return true}catch(e){return false}
+};
+/* Reprise des textes enregistrés par les anciennes versions */
+try{
+  const a=readD();let n=0;
+  for(let i=localStorage.length-1;i>=0;i--){
+    const k=localStorage.key(i);
+    if(!k||!k.startsWith('compteur-mots-v1'))continue;
+    try{const o=JSON.parse(localStorage.getItem(k)||'{}');if(o.text&&o.text.trim()){a.push({id:'ancien-'+k,text:o.text,t:Date.now()});n++}}catch(e){}
+    localStorage.removeItem(k);
+  }
+  if(n)writeD(a);
+}catch(e){}
+
+let svTimer=null,saveTimer=null;
+const flash=()=>{const s=$('sv');s.classList.add('on');clearTimeout(svTimer);svTimer=setTimeout(()=>s.classList.remove('on'),1800)};
+const saveNow=()=>{
+  clearTimeout(saveTimer);saveTimer=null;
+  if(!t.value.trim())return;
+  const a=readD().filter(d=>d.id!==iid);
+  a.push({id:iid,text:t.value,t:Date.now()});
+  if(writeD(a))flash();
+};
+const save=()=>{clearTimeout(saveTimer);saveTimer=setTimeout(saveNow,700)};
+window.addEventListener('pagehide',()=>{if(saveTimer)saveNow()});
+
+const ago=ms=>{
+  const m=Math.floor(ms/60000);
+  if(m<1)return "à l'instant";
+  if(m<60)return 'il y a '+m+' min';
+  const h=Math.floor(m/60);
+  if(h<24)return 'il y a '+h+' h';
+  const d=Math.floor(h/24);return d===1?'hier':'il y a '+d+' jours';
+};
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let open=false;
+const others=()=>readD().filter(d=>d.id!==iid&&d.text.trim());
+const renderRec=()=>{
+  const list=others(),rec=$('rec'),rb=$('rb'),rl=$('rl');
+  if(t.value.trim()||!list.length){rec.hidden=true;open=false;rl.hidden=true;return}
+  rec.hidden=false;
+  rb.textContent=open?'Masquer les textes récents':'Récupérer un texte récent ('+list.length+')';
+  rb.setAttribute('aria-expanded',open);
+  rl.hidden=!open;
+  if(!open)return;
+  const now=Date.now();
+  rl.innerHTML=list.map(d=>{
+    const ex=d.text.trim().replace(/\s+/g,' ').slice(0,120);
+    return '<li><button class="pick" type="button" data-id="'+esc(d.id)+'"><span class="ex">'+esc(ex)+'</span><span class="meta">'+fmt(countWords(d.text))+' mots · '+ago(now-d.t)+'</span></button><button class="del" type="button" data-del="'+esc(d.id)+'" title="Supprimer ce brouillon" aria-label="Supprimer ce brouillon">×</button></li>';
+  }).join('');
+};
+$('rb').addEventListener('click',()=>{open=!open;renderRec()});
+$('rl').addEventListener('click',e=>{
+  const p=e.target.closest('.pick'),x=e.target.closest('.del');
+  if(p){
+    const a=readD(),d=a.find(z=>z.id===p.dataset.id);if(!d)return renderRec();
+    writeD(a.filter(z=>z.id!==d.id));
+    commit();t.value=d.text;commit();update();saveNow();renderRec();btns();t.focus();
+  }else if(x){
+    writeD(readD().filter(z=>z.id!==x.dataset.del));renderRec();
+  }
+});
+window.addEventListener('storage',e=>{if(e.key===DK)renderRec()});
+
 const update=()=>{
   const s=t.value;
   const w=countWords(s);
   $('w').textContent=fmt(w);
   $('c').textContent=fmt([...s].length);
   $('cs').textContent=fmt([...s.replace(/\s/g,'')].length);
-  $('p').textContent=fmt(s.split(/\n\s*\n|\n/).filter(x=>x.trim()).length);
+  $('p').textContent=fmt(s.split(/\n/).filter(x=>x.trim()).length);
   const min=w/230;
   $('r').textContent=w===0?'0 min':min<1?'< 1 min':Math.round(min)+' min';
   const goal=parseInt(g.value,10);
@@ -101,9 +192,7 @@ const update=()=>{
     $('gl').textContent=w>=goal?'Objectif atteint ('+fmt(w)+' / '+fmt(goal)+')':fmt(goal-w)+' mots restants';
   }else{$('tr').hidden=true;$('gl').textContent=''}
 };
-const st=load();
-if(st.text)t.value=st.text;
-if(st.goal)g.value=st.goal;
+
 /* Historique maison : Notion intercepte ⌘Z, on gère donc l'annulation nous-mêmes */
 const snap=()=>({v:t.value,s:t.selectionStart,e:t.selectionEnd});
 let hist=[snap()],idx=0,timer=null;
@@ -115,11 +204,11 @@ const commit=()=>{
   if(hist.length>300)hist.shift();
   idx=hist.length-1;btns();
 };
-const apply=h=>{t.value=h.v;t.focus();try{t.setSelectionRange(h.s,h.e)}catch(e){}update();save();btns()};
+const apply=h=>{t.value=h.v;t.focus();try{t.setSelectionRange(h.s,h.e)}catch(e){}update();save();renderRec();btns()};
 const undo=()=>{commit();if(idx>0){idx--;apply(hist[idx])}};
 const redo=()=>{clearTimeout(timer);timer=null;if(idx<hist.length-1){idx++;apply(hist[idx])}};
 t.addEventListener('input',e=>{
-  update();save();
+  update();save();renderRec();
   const ch=e.data||'';
   if(/[\s.,;:!?]/.test(ch)||e.inputType==='insertFromPaste')commit();
   else{clearTimeout(timer);timer=setTimeout(commit,600)}
@@ -133,7 +222,8 @@ document.addEventListener('keydown',e=>{
 },true);
 $('un').addEventListener('click',undo);
 $('re').addEventListener('click',redo);
-g.addEventListener('input',()=>{update();save()});
+g.addEventListener('input',update);
+
 $('cp').addEventListener('click',async()=>{
   const b=$('cp');
   try{await navigator.clipboard.writeText(t.value);b.textContent='Copié'}
@@ -144,9 +234,11 @@ let armed=false;
 $('cl').addEventListener('click',()=>{
   const b=$('cl');
   if(!armed){armed=true;b.textContent='Confirmer ?';setTimeout(()=>{armed=false;b.textContent='Effacer'},2500);return}
-  armed=false;b.textContent='Effacer';commit();t.value='';commit();update();save();t.focus();
+  armed=false;b.textContent='Effacer';
+  saveNow();iid=newId();
+  commit();t.value='';commit();update();renderRec();t.focus();
 });
-update();btns();
+update();btns();renderRec();
 }
 </script>
 </body>
