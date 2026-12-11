@@ -36,6 +36,8 @@ textarea::placeholder{color:var(--mute)}
 <textarea id="t" placeholder="Commence à écrire ici…" spellcheck="true" aria-label="Zone d'écriture"></textarea>
 <style>
 .rec{padding:0 20px 12px}
+.rh{display:flex;flex-wrap:wrap;gap:0 18px}
+.rl .none{padding:12px;color:var(--mute);font-size:14px}
 .lnk{border:0;background:none;padding:6px 0;min-height:36px;color:var(--acc);cursor:pointer;font-size:14px}
 .lnk:hover{text-decoration:underline}
 .rl{list-style:none;margin:4px 0 0;padding:0;border:1px solid var(--line);border-radius:8px;max-height:260px;overflow-y:auto}
@@ -48,7 +50,7 @@ textarea::placeholder{color:var(--mute)}
 .del{border:0;background:none;width:44px;color:var(--mute);cursor:pointer;font-size:18px}
 </style>
 <div class="rec" id="rec" hidden>
-<button class="lnk" id="rb" type="button" aria-expanded="false"></button>
+<div class="rh"><button class="lnk" id="rb" type="button" aria-expanded="false"></button><button class="lnk" id="ca" type="button" hidden>Tout copier</button></div>
 <ul class="rl" id="rl" hidden></ul>
 </div>
 <style>
@@ -75,6 +77,7 @@ textarea::placeholder{color:var(--mute)}
 <span class="sp"></span>
 <button class="btn" id="un" type="button" title="Annuler (⌘Z)" aria-label="Annuler">↶</button>
 <button class="btn" id="re" type="button" title="Rétablir (⌘⇧Z)" aria-label="Rétablir">↷</button>
+<button class="btn" id="dr" type="button" aria-expanded="false">Brouillons</button>
 <button class="btn" id="cp" type="button">Copier</button>
 <button class="btn" id="cl" type="button">Effacer</button>
 </div>
@@ -148,13 +151,18 @@ const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&q
 let open=false;
 const others=()=>readD().filter(d=>d.id!==iid&&d.text.trim());
 const renderRec=()=>{
-  const list=others(),rec=$('rec'),rb=$('rb'),rl=$('rl');
-  if(t.value.trim()||!list.length){rec.hidden=true;open=false;rl.hidden=true;return}
+  const list=others(),rec=$('rec'),rb=$('rb'),rl=$('rl'),dr=$('dr');
+  dr.textContent='Brouillons'+(list.length?' ('+list.length+')':'');
+  dr.setAttribute('aria-expanded',open);
+  const empty=!t.value.trim();
+  if(!open&&!(empty&&list.length)){rec.hidden=true;rl.hidden=true;$('ca').hidden=true;return}
   rec.hidden=false;
-  rb.textContent=open?'Masquer les textes récents':'Récupérer un texte récent ('+list.length+')';
+  rb.textContent=open?'Masquer les brouillons':'Récupérer un texte récent ('+list.length+')';
   rb.setAttribute('aria-expanded',open);
   rl.hidden=!open;
+  $('ca').hidden=!open||!list.length;
   if(!open)return;
+  if(!list.length){rl.innerHTML='<li class="none">Aucun autre brouillon enregistré ici.</li>';return}
   const now=Date.now();
   rl.innerHTML=list.map(d=>{
     const ex=d.text.trim().replace(/\s+/g,' ').slice(0,120);
@@ -162,11 +170,20 @@ const renderRec=()=>{
   }).join('');
 };
 $('rb').addEventListener('click',()=>{open=!open;renderRec()});
+$('dr').addEventListener('click',()=>{open=!open;renderRec();if(open)$('rec').scrollIntoView?.({block:'nearest'})});
+$('ca').addEventListener('click',async()=>{
+  const b=$('ca'),list=others();
+  const all=list.map(d=>'--- '+new Date(d.t).toLocaleString('fr-FR')+' · '+countWords(d.text)+' mots ---\n'+d.text.trim()).join('\n\n');
+  try{await navigator.clipboard.writeText(all);b.textContent='Copié ✓'}catch(e){b.textContent='Copie impossible'}
+  setTimeout(()=>b.textContent='Tout copier',1800);
+});
 $('rl').addEventListener('click',e=>{
   const p=e.target.closest('.pick'),x=e.target.closest('.del');
   if(p){
+    if(t.value.trim()){saveNow();iid=newId()} /* le texte en cours reste dans la liste */
     const a=readD(),d=a.find(z=>z.id===p.dataset.id);if(!d)return renderRec();
     writeD(a.filter(z=>z.id!==d.id));
+    open=false;
     commit();t.value=d.text;commit();update();saveNow();renderRec();btns();t.focus();
   }else if(x){
     writeD(readD().filter(z=>z.id!==x.dataset.del));renderRec();
